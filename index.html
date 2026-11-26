@@ -4874,7 +4874,6 @@ async function tryTelegramMiniAppLogin(){
 
   return true;
 }
-}
 async function ensureClientAuth(action){
   if(clientSession){
     try{if(!clientBackendReady)await hydrateClientState();runProtectedClientAction(action);return true}
