@@ -4821,7 +4821,7 @@ function pollClientLogin(token){
 }
 
 async function tryTelegramMiniAppLogin(){
-  if(clientSession) return false;
+  if(clientSession && !window.Telegram?.WebApp?.initData) return false;
 
   const tg=window.Telegram?.WebApp;
 
