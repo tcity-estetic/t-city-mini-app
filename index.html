@@ -4819,16 +4819,49 @@ function pollClientLogin(token){
     }catch(err){console.error('T-CITY login:',err)}
   },1500);
 }
+
 async function tryTelegramMiniAppLogin(){
   if(clientSession) return false;
+
+  const tg=window.Telegram?.WebApp;
+
+  if(!tg){
+    alert('T-CITY DIAGNOSTICS: Telegram.WebApp не найден. Платформа: ' + (navigator.userAgent.includes('iPhone') ? 'iPhone' : 'другая'));
+    return false;
+  }
+
   try{
-    const tg=window.Telegram?.WebApp;
-    if(!tg?.initData) return false;
-    try{tg.ready();tg.expand()}catch(_){}
-    const d=await clientApi('/api/auth/telegram',{method:'POST',body:clientJson({initData:tg.initData})});
-    clientSession=d.session_token||'';storageSet(CLIENT_SESSION_KEY,clientSession);
-    await hydrateClientState();return true;
-  }catch(err){console.error('Telegram Mini App auth:',err);return false}
+    tg.ready();
+    tg.expand();
+
+    if(!tg.initData){
+      alert('T-CITY DIAGNOSTICS: Telegram открыл приложение, но initData пустой. Версия Telegram WebApp: ' + (tg.version || 'неизвестна'));
+      return false;
+    }
+
+    console.log('T-CITY DIAGNOSTICS: initData получен, длина:', tg.initData.length);
+
+    const d=await clientApi('/api/auth/telegram',{
+      method:'POST',
+      body:clientJson({initData:tg.initData})
+    });
+
+    if(!d.session_token){
+      alert('T-CITY DIAGNOSTICS: Сервер ответил, но session_token отсутствует.');
+      return false;
+    }
+
+    clientSession=d.session_token;
+    storageSet(CLIENT_SESSION_KEY,clientSession);
+
+    await hydrateClientState();
+    return true;
+
+  }catch(err){
+    console.error('T-CITY DIAGNOSTICS:',err);
+    alert('T-CITY DIAGNOSTICS: Ошибка авторизации: ' + (err.message || String(err)) + (err.status ? ' | HTTP ' + err.status : ''));
+    return false;
+  }
 }
 async function ensureClientAuth(action){
   if(clientSession){
