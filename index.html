@@ -4826,42 +4826,54 @@ async function tryTelegramMiniAppLogin(){
   const tg=window.Telegram?.WebApp;
 
   if(!tg){
-    alert('T-CITY DIAGNOSTICS: Telegram.WebApp не найден. Платформа: ' + (navigator.userAgent.includes('iPhone') ? 'iPhone' : 'другая'));
+    alert('T-CITY: Telegram.WebApp не найден.');
     return false;
   }
 
+  try{tg.ready();tg.expand()}catch(_){}
+
+  if(!tg.initData){
+    alert('T-CITY: Telegram не передал initData.');
+    return false;
+  }
+
+  let d;
+
+  // ЭТАП 1. Авторизация через Telegram
   try{
-    tg.ready();
-    tg.expand();
-
-    if(!tg.initData){
-      alert('T-CITY DIAGNOSTICS: Telegram открыл приложение, но initData пустой. Версия Telegram WebApp: ' + (tg.version || 'неизвестна'));
-      return false;
-    }
-
-    console.log('T-CITY DIAGNOSTICS: initData получен, длина:', tg.initData.length);
-
-    const d=await clientApi('/api/auth/telegram',{
+    d=await clientApi('/api/auth/telegram',{
       method:'POST',
       body:clientJson({initData:tg.initData})
     });
-
-    if(!d.session_token){
-      alert('T-CITY DIAGNOSTICS: Сервер ответил, но session_token отсутствует.');
-      return false;
-    }
-
-    clientSession=d.session_token;
-    storageSet(CLIENT_SESSION_KEY,clientSession);
-
-    await hydrateClientState();
-    return true;
-
   }catch(err){
-    console.error('T-CITY DIAGNOSTICS:',err);
-    alert('T-CITY DIAGNOSTICS: Ошибка авторизации: ' + (err.message || String(err)) + (err.status ? ' | HTTP ' + err.status : ''));
+    console.error('T-CITY /api/auth/telegram:',err);
+    alert('T-CITY: ОШИБКА ЗАПРОСА /api/auth/telegram: '+
+      (err.message||String(err))+
+      (err.status?' | HTTP '+err.status:''));
     return false;
   }
+
+  if(!d.session_token){
+    alert('T-CITY: Сервер ответил, но session_token отсутствует.');
+    return false;
+  }
+
+  clientSession=d.session_token;
+  storageSet(CLIENT_SESSION_KEY,clientSession);
+
+  // ЭТАП 2. Загрузка данных клиента
+  try{
+    await hydrateClientState();
+  }catch(err){
+    console.error('T-CITY hydrateClientState:',err);
+    alert('T-CITY: ВХОД ПРОШЁЛ, НО НЕ ЗАГРУЗИЛИСЬ ДАННЫЕ: '+
+      (err.message||String(err))+
+      (err.status?' | HTTP '+err.status:''));
+    return false;
+  }
+
+  return true;
+}
 }
 async function ensureClientAuth(action){
   if(clientSession){
