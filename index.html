@@ -5017,10 +5017,27 @@ sendSupportMessage=function(prefill=null){
 async function bootClientBackend(){
   try{
     await hydratePublicCatalog();
-    if(clientSession){await hydrateClientState()}
-    else await tryTelegramMiniAppLogin();
-  }catch(err){console.error('T-CITY backend boot:',err);clientSession='';storageRemove(CLIENT_SESSION_KEY);clientBackendReady=false}
-  const pending=storageGet(CLIENT_PENDING_LOGIN_KEY);if(!clientSession&&pending)pollClientLogin(pending);
+
+    if(clientSession){
+      await hydrateClientState();
+    }else{
+      await tryTelegramMiniAppLogin();
+    }
+
+  }catch(err){
+    console.error('T-CITY backend boot:',err);
+    clientBackendReady=false;
+
+    // Удаляем сессию только при подтверждённом отказе сервера.
+    // Сетевые ошибки, тайм-ауты и HTTP 5xx не уничтожают авторизацию.
+    if(err.status===401){
+      clientSession='';
+      storageRemove(CLIENT_SESSION_KEY);
+    }
+  }
+
+  const pending=storageGet(CLIENT_PENDING_LOGIN_KEY);
+  if(!clientSession&&pending)pollClientLogin(pending);
 }
 
 setInterval(()=>{if(clientSession)hydrateClientState().catch(()=>{})},15000);
