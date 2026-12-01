@@ -134,7 +134,11 @@
             causeForStatus(status, ''),
             method, status, duration);
         });
-      } else if (duration >= 15000) {
+      } else {
+        reportSuccessOnce(stage, method, path, response.status, duration);
+      }
+
+      if (response.ok && duration >= 15000) {
         send(stage, 'api_slow',
           method + ' ' + path + ' выполнялся ' + duration + ' мс — возможна перегрузка API или базы данных.',
           method, response.status, duration);
@@ -179,6 +183,20 @@
     var message = reason && (reason.stack || reason.message) || reason || 'Необработанное отклонение Promise';
     send('javascript_runtime', 'unhandled_rejection', clean(message, 650), 'BROWSER');
   });
+
+  var successfulNodes = new Set();
+
+  function reportSuccessOnce(stage, method, path, status, duration) {
+    if (successfulNodes.has(stage)) return;
+    successfulNodes.add(stage);
+    send(stage, 'api_node_ok',
+      method + ' ' + path + ' ответил успешно (HTTP ' + status + ', ' + duration + ' мс).',
+      method, status, duration);
+  }
+
+  window.addEventListener('load', function () {
+    send('page', 'page_loaded', 'Приложение загружено: CLIENT.', 'BROWSER');
+  }, { once: true });
 
   window.addEventListener('offline', function () {
     send('network', 'browser_offline', 'Браузер сообщил об отсутствии сетевого соединения.', 'BROWSER');
