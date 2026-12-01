@@ -4612,6 +4612,7 @@ syncNotificationDot();
 const CLIENT_API_BASE='https://88-218-171-40.sslip.io';
 const CLIENT_SESSION_KEY='tcity_client_session_v1';
 const CLIENT_PENDING_LOGIN_KEY='tcity_client_pending_login_v1';
+const CLIENT_TELEGRAM_ID_KEY='tcity_client_telegram_id_v1'; 
 let clientSession=storageGet(CLIENT_SESSION_KEY)||'';
 let clientProfileCache=null;
 let clientBackendReady=false;
@@ -4633,9 +4634,12 @@ async function clientApi(path,options={}){
   const response=await fetch(CLIENT_API_BASE+path,{...options,headers});
   let data=null;
   try{data=await response.json()}catch(_){data={ok:false,error:`HTTP ${response.status}`}}
-  if(response.status===401 && !path.startsWith('/api/auth/')){
-    clientSession='';storageRemove(CLIENT_SESSION_KEY);clientBackendReady=false;
-  }
+ if(response.status===401 && !path.startsWith('/api/auth/')){
+  clientSession='';
+  storageRemove(CLIENT_SESSION_KEY);
+  storageRemove(CLIENT_TELEGRAM_ID_KEY);
+  clientBackendReady=false;
+}
   if(!response.ok || data?.ok===false){
     const err=new Error(data?.error||`HTTP ${response.status}`);err.status=response.status;err.data=data;throw err;
   }
@@ -4858,8 +4862,15 @@ async function tryTelegramMiniAppLogin(){
     return false;
   }
 
-  clientSession=d.session_token;
-  storageSet(CLIENT_SESSION_KEY,clientSession);
+clientSession=d.session_token;
+storageSet(CLIENT_SESSION_KEY,clientSession);
+
+const telegramUserId=tg.initDataUnsafe?.user?.id;
+if(telegramUserId!=null){
+  storageSet(CLIENT_TELEGRAM_ID_KEY,String(telegramUserId));
+}else{
+  storageRemove(CLIENT_TELEGRAM_ID_KEY);
+}
 
   // ЭТАП 2. Загрузка данных клиента
   try{
