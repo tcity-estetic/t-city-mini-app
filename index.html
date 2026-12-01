@@ -4,6 +4,187 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
+<script id="tcity-diagnostics-v1">
+(function () {
+  'use strict';
+
+  var API_ORIGIN = 'https://88-218-171-40.sslip.io';
+  var COMPONENT = 'client';
+  var VERSION = 'CLIENT-main';
+  var originalFetch = window.fetch.bind(window);
+  var recentErrors = new Map();
+
+  function clean(value, maxLength) {
+    var text = String(value == null ? '' : value);
+    text = text
+      .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [REDACTED]')
+      .replace(/(bot\d+:)[A-Za-z0-9_-]+/g, '$1[REDACTED]')
+      .replace(/(token|secret|password|authorization)\s*[:=]\s*[^,\s]+/gi, '$1=[REDACTED]');
+    return text.slice(0, maxLength || 600);
+  }
+
+  function safePath(path) {
+    return String(path || '/')
+      .replace(/(\/api\/auth\/browser\/status\/)[^/?]+/i, '$1[token]')
+      .replace(/([?&](?:token|secret|password|authorization)=)[^&]+/gi, '$1[REDACTED]');
+  }
+
+  function stageFor(path) {
+    var p = String(path || '').toLowerCase();
+    if (p.indexOf('/api/auth/') === 0) return 'authorization';
+    if (COMPONENT === 'client') {
+      if (p.indexOf('/api/client/bootstrap') === 0) return 'client_bootstrap_profile_cars_history_bonus_notifications';
+      if (p.indexOf('/api/catalog') === 0) return 'client_services_and_prices';
+      if (p.indexOf('/api/client/bookings') === 0) return 'client_booking';
+      if (p.indexOf('/api/client/notifications') === 0) return 'client_notifications';
+      if (p.indexOf('/api/client/preferences') === 0) return 'client_profile_preferences';
+      if (p.indexOf('/api/support') === 0) return 'client_support';
+      if (p.indexOf('/api/me') === 0) return 'client_profile';
+      if (p.indexOf('/api/client') === 0) return 'client_personal_data';
+      return 'client_api';
+    }
+    if (p.indexOf('/api/admin/catalog') === 0) return 'admin_services_and_prices';
+    if (p.indexOf('/api/admin/bookings') === 0) return 'admin_calendar_and_bookings';
+    if (p.indexOf('/api/admin/clients') === 0) return 'admin_clients_and_cars';
+    if (p.indexOf('/api/admin/notifications') === 0) return 'admin_notifications';
+    if (p.indexOf('/api/admin/support') === 0) return 'admin_support';
+    if (p.indexOf('/api/admin/accounting') === 0) return 'admin_accounting';
+    if (p.indexOf('/api/admin/broadcast') === 0) return 'admin_broadcast';
+    if (p.indexOf('/api/admin') === 0) return 'admin_dashboard_and_other_sections';
+    return 'admin_api';
+  }
+
+  function send(stage, eventName, message, method, status, duration) {
+    var key = [stage, eventName, status || '', message].join('|');
+    var now = Date.now();
+    var last = recentErrors.get(key) || 0;
+    if (now - last < 60000) return;
+    recentErrors.set(key, now);
+
+    var payload = {
+      component: COMPONENT,
+      stage: stage,
+      event_name: eventName,
+      message: clean(message, 700),
+      source_version: VERSION,
+      online: navigator.onLine !== false,
+      metadata: {
+        method: method || 'CLIENT',
+        http_status: status == null ? undefined : Number(status),
+        online: navigator.onLine !== false,
+        source_version: VERSION
+      },
+      duration_ms: duration == null ? undefined : Math.max(0, Math.round(duration))
+    };
+
+    originalFetch(API_ORIGIN + '/api/diagnostics/client-event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      keepalive: true
+    }).catch(function () {});
+  }
+
+  function causeForStatus(status, serverMessage) {
+    var cause;
+    if (status === 401) cause = 'Сессия отсутствует, истекла или сервер не принял токен авторизации.';
+    else if (status === 403) cause = 'Сервер запретил операцию: недостаточно прав или доступа к этому объекту.';
+    else if (status === 404) cause = 'Маршрут API или запрошенный объект не найден. Проверь подключение маршрута и идентификатор.';
+    else if (status === 409) cause = 'Конфликт данных: состояние записи или объекта изменилось либо операция недопустима.';
+    else if (status === 429) cause = 'Сработал лимит запросов backend.';
+    else if (status >= 500) cause = 'Внутренняя ошибка backend. Подробность должна быть в серверном журнале или журнале PostgreSQL.';
+    else cause = 'Сервер вернул ошибочный ответ.';
+    return cause + (serverMessage ? ' Ответ сервера: ' + clean(serverMessage, 350) : '');
+  }
+
+  window.TCITY_DIAG = {
+    report: send,
+    runtimeError: function (eventName, message, location) {
+      send('javascript_runtime', eventName, clean(message, 500) + (location ? ' | ' + clean(location, 180) : ''), 'BROWSER');
+    }
+  };
+
+  window.fetch = function (input, init) {
+    var rawUrl = typeof input === 'string' ? input : (input && input.url) || '';
+    var url;
+    try { url = new URL(rawUrl, window.location.href); }
+    catch (_) { return originalFetch(input, init); }
+
+    if (url.origin !== API_ORIGIN || url.pathname === '/api/diagnostics/client-event') {
+      return originalFetch(input, init);
+    }
+
+    var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    var path = safePath(url.pathname);
+    var stage = stageFor(url.pathname);
+    var started = Date.now();
+
+    return originalFetch(input, init).then(function (response) {
+      var duration = Date.now() - started;
+      if (!response.ok) {
+        var status = response.status;
+        response.clone().json().then(function (data) {
+          send(stage, 'api_http_error',
+            method + ' ' + path + ' → HTTP ' + status + ' (' + duration + ' мс). ' +
+            causeForStatus(status, data && (data.error || data.message)),
+            method, status, duration);
+        }).catch(function () {
+          send(stage, 'api_http_error',
+            method + ' ' + path + ' → HTTP ' + status + ' (' + duration + ' мс). ' +
+            causeForStatus(status, ''),
+            method, status, duration);
+        });
+      } else if (duration >= 15000) {
+        send(stage, 'api_slow',
+          method + ' ' + path + ' выполнялся ' + duration + ' мс — возможна перегрузка API или базы данных.',
+          method, response.status, duration);
+      } else {
+        response.clone().json().then(function (data) {
+          if (data && data.ok === false) {
+            send(stage, 'api_response_error',
+              method + ' ' + path + ' → приложение получило ok=false (HTTP ' + response.status + '). ' +
+              clean(data.error || data.message || 'Backend не указал причину.', 350),
+              method, response.status, duration);
+          }
+        }).catch(function () {});
+      }
+      return response;
+    }).catch(function (error) {
+      send(stage, 'api_network_error',
+        method + ' ' + path + ' — запрос не дошёл до ответа сервера. Возможные причины: сеть, DNS, TLS/сертификат, CORS или недоступный backend. Детали браузера: ' + clean(error && error.message || error, 250),
+        method, null, Date.now() - started);
+      throw error;
+    });
+  };
+
+  window.addEventListener('error', function (event) {
+    if (event.target && event.target !== window) {
+      var target = event.target;
+      var resource = target.src || target.href || target.currentSrc || '';
+      if (resource) {
+        send('page_resources', 'resource_load_error',
+          'Не загрузился ресурс: ' + clean(String(resource).split('?')[0], 300),
+          'BROWSER');
+      }
+      return;
+    }
+    var where = (event.filename || 'inline script') + ':' + (event.lineno || 0) + ':' + (event.colno || 0);
+    send('javascript_runtime', 'javascript_error',
+      clean(event.message || 'Неизвестная ошибка JavaScript', 400) + ' | ' + where,
+      'BROWSER');
+  }, true);
+
+  window.addEventListener('unhandledrejection', function (event) {
+    var reason = event.reason;
+    var message = reason && (reason.stack || reason.message) || reason || 'Необработанное отклонение Promise';
+    send('javascript_runtime', 'unhandled_rejection', clean(message, 650), 'BROWSER');
+  });
+
+  window.addEventListener('offline', function () {
+    send('network', 'browser_offline', 'Браузер сообщил об отсутствии сетевого соединения.', 'BROWSER');
+  });
+})();
+</script>
 <title>T-CITY</title>
 <style>
 *{box-sizing:border-box}
